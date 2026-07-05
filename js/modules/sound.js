@@ -5,18 +5,59 @@ export function initSound() {
   const slider = $('#sound-slider');
   if (!audio || !slider) return;
 
-  audio.volume = Number(slider.value) / 100;
+  const toVolume = (value) => Math.pow(Number(value) / 100, 2);
+
+  audio.volume = 1;
   audio.muted = false;
 
-  const events = ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'wheel', 'scroll'];
+  // Route through Web Audio so volume changes are ramped (avoids the
+  // "zipper noise" crackle caused by stepping HTMLMediaElement.volume directly).
+  let gainNode = null;
+  const setupGain = () => {
+    if (gainNode) return gainNode;
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return null;
+    try {
+      const ctx = new AudioContextClass();
+      const source = ctx.createMediaElementSource(audio);
+      gainNode = ctx.createGain();
+      gainNode.gain.value = toVolume(slider.value);
+      source.connect(gainNode).connect(ctx.destination);
+      return gainNode;
+    } catch {
+      return null;
+    }
+  };
+
+  const setVolume = (value) => {
+    const vol = toVolume(value);
+    const node = gainNode || setupGain();
+    if (node) {
+      const ctx = node.context;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      node.gain.setTargetAtTime(vol, ctx.currentTime, 0.015);
+    } else {
+      audio.volume = vol;
+    }
+  };
+
+  setVolume(slider.value);
+
+  // Only real, discrete user-activation events count toward the browser's
+  // "sticky activation" requirement — scroll/wheel do not, and attempting
+  // ctx.resume() on those silently fails and can stall the retry chain.
+  const events = ['pointerdown', 'mousedown', 'touchstart', 'keydown'];
 
   const clearResumeListeners = () => {
     events.forEach((evt) => document.removeEventListener(evt, resume, { capture: true }));
   };
 
   const resume = () => {
-    clearResumeListeners();
-    audio.play().catch(() => {});
+    const ctx = gainNode && gainNode.context;
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    audio.play().then(clearResumeListeners).catch(() => {});
   };
 
   const armResumeListeners = () => {
@@ -26,14 +67,22 @@ export function initSound() {
   const tryAutoplay = () => {
     const playPromise = audio.play();
     if (playPromise !== undefined) {
-      playPromise.then(clearResumeListeners).catch(armResumeListeners);
+      playPromise
+        .then(() => {
+          if (gainNode && gainNode.context.state === 'suspended') {
+            armResumeListeners();
+          } else {
+            clearResumeListeners();
+          }
+        })
+        .catch(armResumeListeners);
     }
   };
 
   tryAutoplay();
 
   slider.addEventListener('input', () => {
-    audio.volume = Number(slider.value) / 100;
+    setVolume(slider.value);
     if (audio.paused) audio.play().catch(() => {});
   });
 }
