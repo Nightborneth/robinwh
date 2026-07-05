@@ -646,7 +646,6 @@ section {
   html { scroll-behavior: auto; }
   .flame-text, .hero__title-img { animation: none; }
   .ember { animation: none; display: none; }
-  .stays-on__track,
   .stays-on__hat { animation: none; }
   .reveal {
     opacity: 1;
